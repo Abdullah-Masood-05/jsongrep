@@ -14,6 +14,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `count_per_query`, `count_per_query_limited` and `matching_queries`. It has
   the same constructors as `QueryDFA`, including the bounded ones, and the
   state budget applies to the combined automaton.
+- `-e`/`--query` can be given several times, as in `grep -e`. The queries are
+  compiled into one automaton and run in a single pass, and a value matched by
+  more than one of them is printed and counted once. With `-e`, every
+  positional argument is a file.
+- `--with-query` puts the indices of the matching queries before each value
+  (`0,1:`). With `--count` it prints a count per query, and with `-l` it prints
+  the queries that matched in each file. JSONL input is still read line by
+  line.
+- `cli::write_attributed_result` and `cli::format_query_indices`.
 
 ### Fixed
 

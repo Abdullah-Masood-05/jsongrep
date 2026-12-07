@@ -483,11 +483,9 @@ impl QueryDFA {
         mut visit: F,
     ) -> ControlFlow<B>
     where
-        F: FnMut(JSONPointer<'a>) -> ControlFlow<B>,
+        F: FnMut(usize, JSONPointer<'a>) -> ControlFlow<B>,
     {
-        DFAQueryEngine::traverse_json(self, state, path, json, &mut |_, ptr| {
-            visit(ptr)
-        })
+        DFAQueryEngine::traverse_json(self, state, path, json, &mut visit)
     }
 
     /// Check if a given state is accepting/final.

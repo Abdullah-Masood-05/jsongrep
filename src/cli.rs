@@ -375,7 +375,7 @@ pub fn for_each_jsonl_match<R, W, F>(
 where
     R: BufRead,
     W: Write,
-    F: for<'a> FnMut(&mut W, JSONPointer<'a>) -> Result<ControlFlow<()>>,
+    F: for<'a> FnMut(&mut W, usize, JSONPointer<'a>) -> Result<ControlFlow<()>>,
 {
     let mut line = Vec::new();
     // Whether the reader already holds the whole next line.
@@ -410,16 +410,13 @@ where
         path.clear();
         path.push(PathType::Index(record_index));
         let flow =
-            dfa.for_each_match_from(
-                state,
-                &mut path,
-                &record,
-                |ptr| match visit(out, ptr) {
+            dfa.for_each_match_from(state, &mut path, &record, |state, ptr| {
+                match visit(out, state, ptr) {
                     Ok(ControlFlow::Continue(())) => ControlFlow::Continue(()),
                     Ok(ControlFlow::Break(())) => ControlFlow::Break(Ok(())),
                     Err(err) => ControlFlow::Break(Err(err)),
-                },
-            );
+                }
+            });
         if let ControlFlow::Break(result) = flow {
             return result;
         }
@@ -495,16 +492,66 @@ pub fn write_colored_result<W: Write>(
     path: &[PathType],
     options: &WriteOptions,
 ) -> anyhow::Result<bool> {
+    write_result(writer, value, path, None, options)
+}
+
+/// Like [`write_colored_result`], but attributes the result to the queries
+/// (indices into a query set) that matched it.
+///
+/// The header line is always written for text output formats and starts
+/// with the comma-separated query indices, followed by the path when the
+/// path header is enabled: `0,2:users.[1].name:`, or `0,2:` without a path.
+/// Binary output formats get no header, as with [`write_colored_result`].
+///
+/// # Errors
+///
+/// Returns an error if writing to `writer` fails for any reason other than a
+/// broken pipe.
+pub fn write_attributed_result<W: Write>(
+    writer: &mut W,
+    value: &Value,
+    path: &[PathType],
+    queries: &[usize],
+    options: &WriteOptions,
+) -> anyhow::Result<bool> {
+    write_result(writer, value, path, Some(queries), options)
+}
+
+/// Formats query indices as a comma-separated list, e.g. `0,2`.
+#[must_use]
+pub fn format_query_indices(queries: &[usize]) -> String {
+    queries.iter().map(ToString::to_string).collect::<Vec<_>>().join(",")
+}
+
+/// Shared implementation of [`write_colored_result`] and
+/// [`write_attributed_result`].
+fn write_result<W: Write>(
+    writer: &mut W,
+    value: &Value,
+    path: &[PathType],
+    queries: Option<&[usize]>,
+    options: &WriteOptions,
+) -> anyhow::Result<bool> {
     let binary = options.output_format.is_binary();
     let result = (|| -> io::Result<()> {
-        if !binary && options.show_path && !path.is_empty() {
-            let mut header = String::new();
-            for (i, part) in path.iter().enumerate() {
-                if i > 0 {
-                    header.push('.');
-                }
-                header.push_str(&part.to_string());
+        let path_header = (!binary && options.show_path && !path.is_empty())
+            .then(|| {
+                path.iter()
+                    .map(ToString::to_string)
+                    .collect::<Vec<_>>()
+                    .join(".")
+            });
+        if !binary && let Some(queries) = queries {
+            write!(
+                writer,
+                "{}:",
+                format_query_indices(queries).bold().green()
+            )?;
+            if let Some(header) = &path_header {
+                write!(writer, "{}:", header.bold().magenta())?;
             }
+            writeln!(writer)?;
+        } else if let Some(header) = path_header {
             writeln!(writer, "{}:", header.bold().magenta())?;
         }
         if options.raw
@@ -739,7 +786,7 @@ mod tests {
     fn jsonl_matches(input: &str, dfa: &QueryDFA) -> Vec<(String, String)> {
         let mut found = Vec::new();
         let mut reader = BufReader::new(input.as_bytes());
-        for_each_jsonl_match(&mut reader, dfa, &mut io::sink(), |_, ptr| {
+        for_each_jsonl_match(&mut reader, dfa, &mut io::sink(), |_, _, ptr| {
             found.push((
                 format!("{:?}", ptr.path),
                 serde_json::to_string(ptr.value).unwrap(),
@@ -791,7 +838,7 @@ mod tests {
             1,
             b"{\"id\": 1}\n{\"id\": 2}\nnot json\n".as_slice(),
         );
-        for_each_jsonl_match(&mut reader, &dfa, &mut io::sink(), |_, _| {
+        for_each_jsonl_match(&mut reader, &dfa, &mut io::sink(), |_, _, _| {
             seen += 1;
             Ok(ControlFlow::Break(()))
         })
@@ -809,7 +856,7 @@ mod tests {
             &mut reader,
             &dfa,
             &mut io::sink(),
-            |_, ptr| {
+            |_, _, ptr| {
                 seen.push(serde_json::to_string(ptr.value).unwrap());
                 Ok(ControlFlow::Continue(()))
             },
@@ -848,7 +895,7 @@ mod tests {
             1,
             b"{\"id\": 1}\n{\"id\": 2}\n".as_slice(),
         );
-        for_each_jsonl_match(&mut reader, &dfa, &mut out, |out, _| {
+        for_each_jsonl_match(&mut reader, &dfa, &mut out, |out, _, _| {
             flushes_at_match.push(out.0);
             Ok(ControlFlow::Continue(()))
         })
@@ -910,7 +957,7 @@ mod tests {
             let log = Log::default();
             let mut reader = BufReader::new(Chunks(chunks, Rc::clone(&log)));
             let mut out = Output(Rc::clone(&log));
-            for_each_jsonl_match(&mut reader, &dfa, &mut out, |out, _| {
+            for_each_jsonl_match(&mut reader, &dfa, &mut out, |out, _, _| {
                 out.write_all(b"match")?;
                 Ok(ControlFlow::Continue(()))
             })
