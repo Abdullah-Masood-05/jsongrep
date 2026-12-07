@@ -210,6 +210,35 @@ curl -s https://api.nobelprize.org/v1/prize.json | jq '[.. | .firstname? // empt
 1026
 ```
 
+**Several queries in one pass** (like `grep -e`), with `--with-query` showing
+which of them matched each value:
+
+```bash
+echo '{"users": [{"name": "Ada", "age": 36}]}' | jg -e 'users[*].name' -e 'users[*].*' --with-query --porcelain
+```
+
+```
+0,1:
+"Ada"
+1:
+36
+```
+
+With `--count`, `--with-query` prints one `QUERY:COUNT` line per query, in
+`-e` order, from a single read of the input:
+
+```bash
+tail -n 100000 app.log.jsonl | jg -f jsonl -e '[*].error' -e '[*].warn' --with-query --count --porcelain
+```
+
+```
+0:412
+1:1730
+```
+
+With `-l` it prints `FILE:QUERIES`. `-m/--max-count` limits matched values, not
+matches per query.
+
 **Pretty-print JSON** (like `jq '.'`):
 
 ```bash
@@ -359,6 +388,8 @@ Arguments:
   [FILE]...  Optional path(s) to file(s). If omitted, reads from STDIN. With multiple files, the query is compiled once and run against each file, with a file heading before each file's matches
 
 Options:
+  -e, --query <QUERY>       Query to search for; may be given several times (like `grep -e`)
+      --with-query          Attribute every match to the queries that matched it
   -g, --glob <GLOB>         Include or exclude files and directories for searching that match the given glob
       --files               Prints the files that will be searched
   -l, --files-with-matches  Print only the names of files containing at least one match (like `grep -l`)
@@ -534,7 +565,8 @@ let dfa = QueryDFA::from_query_str("users[*].name")?;
 let results = dfa.find(&json);
 ```
 
-Run several queries in one pass and learn which of them matched each value:
+Run several queries in one pass and learn which of them matched each value
+(`-e`/`--query` on the CLI compiles its queries the same way):
 
 ```rust
 use jsongrep::query::QueryDFASet;
